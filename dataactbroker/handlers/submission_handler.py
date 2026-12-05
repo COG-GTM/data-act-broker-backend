@@ -356,7 +356,7 @@ def get_submission_status(submission, jobs):
 
     Args:
         submission: submission to retrieve status from
-        jobs: jobs within the submission to retrieve status from
+        jobs: jobs (query or list) within the submission to retrieve status from
 
     Returns:
         string containing the status of the submission
@@ -364,9 +364,11 @@ def get_submission_status(submission, jobs):
     status_names = JOB_STATUS_DICT.keys()
     statuses = {name: 0 for name in status_names}
 
+    job_count = 0
     for job in jobs:
         job_status = job.job_status.name
         statuses[job_status] += 1
+        job_count += 1
 
     status = "unknown"
 
@@ -380,7 +382,7 @@ def get_submission_status(submission, jobs):
         status = "waiting"
     elif statuses["ready"] != 0:
         status = "ready"
-    elif statuses["finished"] == jobs.count():
+    elif statuses["finished"] == job_count:
         if submission.publish_status_id == PUBLISH_STATUS_DICT["unpublished"]:
             status = "validation_successful"
             if submission.number_of_warnings is not None and submission.number_of_warnings > 0:

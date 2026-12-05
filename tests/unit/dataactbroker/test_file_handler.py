@@ -8,6 +8,8 @@ import shutil
 from collections import namedtuple
 from datetime import date, datetime, timedelta
 from flask import Flask
+from sqlalchemy import event
+from sqlalchemy.engine import Engine
 from unittest.mock import Mock
 from zipfile import ZipFile
 
@@ -603,6 +605,69 @@ def test_list_submissions_failure(database, monkeypatch):
     assert result["total"] == 1
     assert result["submissions"][0]["status"] == "file_errors"
     delete_models(database, [user, sub, job])
+
+
+@pytest.mark.usefixtures("job_constants")
+def test_list_submissions_jobs_per_submission(database, monkeypatch):
+    """Each submission on a page gets only its own jobs' files and status"""
+    user = UserFactory(user_id=1, website_admin=True)
+    sub1 = SubmissionFactory(user_id=1, submission_id=1, publish_status_id=1, number_of_errors=0)
+    sub2 = SubmissionFactory(user_id=1, submission_id=2, publish_status_id=1, number_of_errors=0, number_of_warnings=0)
+    sub3 = SubmissionFactory(user_id=1, submission_id=3, publish_status_id=1, number_of_errors=0, number_of_warnings=0)
+    jobs = [
+        JobFactory(
+            submission=sub1,
+            filename="sub1_award.csv",
+            job_status_id=JOB_STATUS_DICT["running"],
+            job_type_id=JOB_TYPE_DICT["csv_record_validation"],
+            file_type_id=FILE_TYPE_DICT["award"],
+        ),
+        JobFactory(
+            submission=sub1,
+            filename="sub1_award.csv",
+            job_status_id=JOB_STATUS_DICT["finished"],
+            job_type_id=JOB_TYPE_DICT["file_upload"],
+            file_type_id=FILE_TYPE_DICT["award"],
+        ),
+        JobFactory(
+            submission=sub2,
+            filename="sub2_appropriations.csv",
+            job_status_id=JOB_STATUS_DICT["finished"],
+            job_type_id=JOB_TYPE_DICT["csv_record_validation"],
+            file_type_id=FILE_TYPE_DICT["appropriations"],
+        ),
+        JobFactory(
+            submission=sub2,
+            filename=None,
+            job_status_id=JOB_STATUS_DICT["finished"],
+            job_type_id=JOB_TYPE_DICT["validation"],
+            file_type_id=None,
+        ),
+    ]
+    add_models(database, [user, sub1, sub2, sub3] + jobs)
+
+    monkeypatch.setattr(filters_helper, "g", Mock(user=user))
+    job_queries = []
+
+    def count_job_queries(conn, cursor, statement, *args):
+        if "FROM job" in statement:
+            job_queries.append(statement)
+
+    event.listen(Engine, "before_cursor_execute", count_job_queries)
+    try:
+        result = list_submissions_result()
+    finally:
+        event.remove(Engine, "before_cursor_execute", count_job_queries)
+    assert len(job_queries) == 1
+    by_id = {sub["submission_id"]: sub for sub in result["submissions"]}
+    assert result["total"] == 3
+    assert by_id[1]["files"] == ["sub1_award.csv"]
+    assert by_id[1]["status"] == "running"
+    assert by_id[2]["files"] == ["sub2_appropriations.csv"]
+    assert by_id[2]["status"] == "validation_successful"
+    assert by_id[3]["files"] == []
+    assert by_id[3]["status"] == "validation_successful"
+    delete_models(database, jobs + [sub1, sub2, sub3, user])
 
 
 @pytest.mark.usefixtures("job_constants")
