@@ -8,7 +8,7 @@ import csv
 import tempfile
 import shutil
 
-from collections import namedtuple
+from collections import defaultdict, namedtuple
 from datetime import datetime, timedelta
 from dateutil.relativedelta import relativedelta
 from flask import g, current_app
@@ -2262,12 +2262,24 @@ def list_submissions(page, limit, published, sort="modified", order="desc", is_f
     total_submissions = query.count()
     min_last_mod = min_mod_query.one()[0]
 
-    query = query.slice(offset, offset + limit)
+    page_submissions = query.slice(offset, offset + limit).all()
+
+    # Fetch the jobs for the whole page in one query instead of one query per submission
+    jobs_by_submission = defaultdict(list)
+    if page_submissions:
+        page_jobs = sess.query(Job).filter(
+            Job.submission_id.in_([submission.submission_id for submission in page_submissions])
+        )
+        for job in page_jobs:
+            jobs_by_submission[job.submission_id].append(job)
 
     return JsonResponse.create(
         StatusCode.OK,
         {
-            "submissions": [serialize_submission(submission) for submission in query],
+            "submissions": [
+                serialize_submission(submission, jobs_by_submission[submission.submission_id])
+                for submission in page_submissions
+            ],
             "total": total_submissions,
             "min_last_modified": str(min_last_mod) if min_last_mod else None,
         },
@@ -2649,19 +2661,16 @@ def list_published_files(sub_type, agency=None, year=None, period=None):
     return JsonResponse.create(StatusCode.OK, results)
 
 
-def serialize_submission(submission):
+def serialize_submission(submission, jobs):
     """Convert the provided submission into a dictionary in a schema the frontend expects.
 
     Args:
         submission: the submission to convert to a dictionary
+        jobs: list of the submission's jobs
 
     Returns:
         A dictionary containing important details of the submission.
     """
-
-    sess = GlobalDB.db().session
-
-    jobs = sess.query(Job).filter_by(submission_id=submission.submission_id)
     files = get_submission_files(jobs)
     status = get_submission_status(submission, jobs)
     time_period = get_time_period(submission)
