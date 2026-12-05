@@ -8,6 +8,8 @@ import shutil
 from collections import namedtuple
 from datetime import date, datetime, timedelta
 from flask import Flask
+from sqlalchemy import event
+from sqlalchemy.engine import Engine
 from unittest.mock import Mock
 from zipfile import ZipFile
 
@@ -645,7 +647,18 @@ def test_list_submissions_jobs_per_submission(database, monkeypatch):
     add_models(database, [user, sub1, sub2, sub3] + jobs)
 
     monkeypatch.setattr(filters_helper, "g", Mock(user=user))
-    result = list_submissions_result()
+    job_queries = []
+
+    def count_job_queries(conn, cursor, statement, *args):
+        if "FROM job" in statement:
+            job_queries.append(statement)
+
+    event.listen(Engine, "before_cursor_execute", count_job_queries)
+    try:
+        result = list_submissions_result()
+    finally:
+        event.remove(Engine, "before_cursor_execute", count_job_queries)
+    assert len(job_queries) == 1
     by_id = {sub["submission_id"]: sub for sub in result["submissions"]}
     assert result["total"] == 3
     assert by_id[1]["files"] == ["sub1_award.csv"]
